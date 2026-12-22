@@ -2,6 +2,10 @@
 
 An educational n8n project that lets learners set weekly language goals and log study sessions in Telegram. A scheduled workflow compares time spent with each goal and sends a weekly summary.
 
+## Video Demo
+
+[Watch LinguaProgressBot in action on YouTube](https://youtu.be/O4qgy8dAPY0)
+
 ## Workflows
 
 - [Intake](workflows/intake.json) uses an OpenAI model to interpret messages, validates the result, and stores goals and study logs in Google Sheets. It asks for clarification when needed.
