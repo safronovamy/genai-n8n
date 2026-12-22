@@ -1,0 +1,14 @@
+services:
+  n8n:
+    image: n8nio/n8n:${N8N_VERSION:?Set a supported n8n version}
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?Set a new key in .env}
+      WEBHOOK_URL: ${WEBHOOK_URL:?Set the public HTTPS webhook URL}
+      TZ: ${TZ:-Asia/Qyzylorda}
+      GENERIC_TIMEZONE: ${TZ:-Asia/Qyzylorda}
+    volumes:
+      - tracker_data:/home/node/.n8n
+volumes:
+  tracker_data:

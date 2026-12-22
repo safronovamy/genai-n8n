@@ -1,0 +1,846 @@
+{
+  "name": "Language Learning Process Tracker Intake",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -752,
+        32
+      ],
+      "id": "fca593d3-3927-4e92-ae9a-54ae103f49f7",
+      "name": "Telegram Trigger"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4.1-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-4.1-MINI"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a strict data extraction engine.\n\nYour task is to normalize free-text user input about language learning into a JSON object.\n\nRules:\n- Output MUST be valid JSON only. No explanations, no markdown.\n- Do NOT include fields that are not defined in the schema.\n- Supported languages only: English, Spanish, French, German, Italian, Portuguese, Russian, Kazakh, Chinese, Japanese, Korean.\n- Durations must be converted to minutes (integer).\n- If duration is missing or unclear, set confidence to \"low\".\n- If intent cannot be determined, set intent to \"unknown\".\n- Do not guess missing values.\n"
+            },
+            {
+              "content": "=Raw user input:\n\"{{$json.raw_text}}\"\n\nPre-detected intent:\n\"{{$json.pre_intent}}\"\n\nNormalize the input into the following JSON schema:\n\n{\n  \"intent\": \"study_log | set_goal | help | unknown\",\n  \"language\": \"English | Spanish | French | Russian | Kazakh | null\",\n  \"minutes\": number | null,\n  \"topic\": string | null,\n  \"goals\": [\n    {\n      \"language\": \"English | Spanish | French | German | Italian | Portuguese | Russian | Kazakh | Chinese | Japanese | Korean | null\",\n      \"goal_minutes\": number\n    }\n  ],\n  \"confidence\": \"high | medium | low\"\n}\n\nInstructions:\n- Use \"study_log\" intent when the user describes a completed learning activity.\n- Use \"set_goal\" intent when the user specifies weekly goals in minutes.\n- Use \"help\" intent for greetings or help requests.\n- For study_log:\n  - Fill language, minutes, topic.\n  - goals must be an empty array.\n- For set_goal:\n  - Fill goals array.\n  - language, minutes, topic must be null.\n- If multiple languages are mentioned in study_log, choose the primary one.\n- If multiple goals are mentioned, include all in goals[].\n- Confidence should reflect how certain the extraction is.\n"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {
+          "maxTokens": 400,
+          "temperature": 0.1
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.1,
+      "position": [
+        -304,
+        32
+      ],
+      "id": "ab9bfcc1-f0f5-44b4-b794-32cbb8727b43",
+      "name": "Normalize to JSON"
+    },
+    {
+      "parameters": {
+        "jsCode": "const message = $json.message;\n\n// 1) Source-of-truth IDs\nconst chatId = message?.chat?.id ?? null;   // Telegram chat.id\nconst userId = chatId;                     // в твоей модели user_id = chat_id\n\n// 2) User fields\nconst username = message?.from?.username ?? null;\nconst firstName = message?.from?.first_name ?? null;\nconst lastName = message?.from?.last_name ?? null;\n\n// 3) Text (safe)\nconst textOriginal = (message?.text ?? \"\").toString();\nconst rawTextLower = textOriginal.trim().toLowerCase();\n\n// 4) Pre-intent (rule-based)\nlet preIntent = \"study_log\";\n\nif (\n  rawTextLower === \"help\" ||\n  rawTextLower === \"/help\" ||\n  rawTextLower === \"start\" ||\n  rawTextLower === \"/start\"\n) {\n  preIntent = \"help\";\n} else if (\n  rawTextLower.startsWith(\"goal\") ||\n  rawTextLower.startsWith(\"set goal\") ||\n  rawTextLower.startsWith(\"цель\")\n) {\n  preIntent = \"set_goal\";\n}\n\n// 5) Output: ALWAYS include chat_id\nreturn [\n  {\n    chat_id: chatId,                 // <- использовать в Telegram nodes\n    user_id: userId,                 // <- использовать в Sheets keys\n    username,\n    first_name: firstName,\n    last_name: lastName,\n    raw_text: textOriginal.trim(),   // <- исходный текст (как ввёл пользователь)\n    raw_text_lower: rawTextLower,    // <- удобно для дебага/доп. правил\n    pre_intent: preIntent,\n    source: \"telegram\",\n  },\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -528,
+        32
+      ],
+      "id": "b4e0e40d-4f87-476c-97ad-9eeabc98eae7",
+      "name": "Extract Context"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.intent}}",
+                    "rightValue": "set_goal",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "d9f00c3f-78d0-4ef0-a610-5d6c0cc00b56"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "set_goal"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "fc36c2dd-1006-4496-a6e2-43749ed69110",
+                    "leftValue": "={{$json.intent}}",
+                    "rightValue": "study_log",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "study_log"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "b18a5caa-4de2-45ae-a392-2918ab98bee1",
+                    "leftValue": "={{$json.intent}}",
+                    "rightValue": "help",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "help"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "d884a383-3be2-484d-b79b-dd0c91c866e2",
+                    "leftValue": "={{$json.intent}}",
+                    "rightValue": "unknown",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "unknown"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        272,
+        -112
+      ],
+      "id": "ae208d2f-7de0-4d61-ae98-61bcd1d00e11",
+      "name": "intent"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Извлекаем текст JSON из ответа LLM\nconst rawText = $json.output?.[0]?.content?.[0]?.text;\n\nif (!rawText) {\n  return [{\n    intent: \"unknown\",\n    error_reason: \"llm_empty_response\",\n    confidence: \"low\"\n  }];\n}\n\n// 2. Парсим JSON\nlet parsed;\ntry {\n  parsed = JSON.parse(rawText);\n} catch (e) {\n  return [{\n    intent: \"unknown\",\n    error_reason: \"invalid_json_from_llm\",\n    confidence: \"low\"\n  }];\n}\n\n// 3. Достаём поля\nconst {\n  intent,\n  language,\n  minutes,\n  topic,\n  goals,\n  confidence\n} = parsed;\n\n// 4. Поддерживаемые языки\nconst SUPPORTED_LANGUAGES = [\n  \"English\",\n  \"Spanish\",\n  \"French\",\n  \"German\",\n  \"Italian\",\n  \"Portuguese\",\n  \"Russian\",\n  \"Kazakh\",\n  \"Chinese\",\n  \"Japanese\",\n  \"Korean\"\n];\n\n// 5. Валидация по intent\nif (intent === \"study_log\") {\n  if (!language || !SUPPORTED_LANGUAGES.includes(language)) {\n    return [{\n      intent: \"unknown\",\n      error_reason: \"invalid_language\",\n      confidence: \"low\"\n    }];\n  }\n\n  if (typeof minutes !== \"number\" || minutes <= 0 || minutes > 600) {\n    return [{\n      intent: \"unknown\",\n      error_reason: \"invalid_minutes\",\n      confidence: \"low\"\n    }];\n  }\n}\n\nif (intent === \"set_goal\") {\n  if (!Array.isArray(goals) || goals.length === 0) {\n    return [{\n      intent: \"unknown\",\n      error_reason: \"no_goals_provided\",\n      confidence: \"low\"\n    }];\n  }\n\n  for (const g of goals) {\n    if (\n      !SUPPORTED_LANGUAGES.includes(g.language) ||\n      typeof g.goal_minutes !== \"number\" ||\n      g.goal_minutes <= 0 ||\n      g.goal_minutes > 10000\n    ) {\n      return [{\n        intent: \"unknown\",\n        error_reason: \"invalid_goal\",\n        confidence: \"low\"\n      }];\n    }\n  }\n}\n\n// 6. week_id (ISO неделя)\nfunction getISOWeek(date) {\n  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));\n  const dayNum = d.getUTCDay() || 7;\n  d.setUTCDate(d.getUTCDate() + 4 - dayNum);\n  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));\n  return Math.ceil((((d - yearStart) / 86400000) + 1) / 7);\n}\n\nconst now = new Date();\nconst weekId = `${now.getFullYear()}-W${String(getISOWeek(now)).padStart(2, \"0\")}`;\n\n// 7. Возвращаем нормализованный объект\nreturn [{\n  chat_id: $node[\"Extract Context\"].json.chat_id,\n  user_id: $node[\"Extract Context\"].json.user_id,\n  raw_text: $node[\"Extract Context\"].json.raw_text,\n\n  intent,\n  language: language ?? null,\n  minutes: minutes ?? null,\n  topic: topic ?? null,\n  goals: goals ?? [],\n  confidence: confidence ?? \"low\",\n  week_id: weekId,\n  timestamp: now.toISOString()\n}];\n\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        48,
+        32
+      ],
+      "id": "8141cc1f-bacb-4431-be6a-b594cc458352",
+      "name": "Validate + Enrich + Normalize"
+    },
+    {
+      "parameters": {
+        "jsCode": "const goals = $json.goals;\n\nif (!Array.isArray(goals) || goals.length === 0) {\n  // Не создаём error item — просто ничего не пишем в weekly_goals\n  return [];\n}\n\nreturn goals.map(g => ({\n  user_id: $node[\"Extract Context\"].json.user_id,\n  chat_id: $node[\"Extract Context\"].json.chat_id,\n  week_id: $json.week_id,\n  language: (g.language ?? \"\").toString().trim(),\n  goal_minutes: Number(g.goal_minutes),\n  timestamp: $json.timestamp\n}));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        -464
+      ],
+      "id": "0fd0986f-e480-4252-9404-3ccb026517eb",
+      "name": "Split out goals"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "weekly_goals"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "goal_key": "={{$json.user_id + \"|\" + $json.week_id + \"|\" + $json.language}}",
+            "week_id": "={{$json.week_id}}",
+            "user_id": "={{$json.user_id}}",
+            "language": "={{$json.language}}",
+            "goal_minutes": "={{$json.goal_minutes}}",
+            "updated_at": "={{$json.timestamp}}"
+          },
+          "matchingColumns": [
+            "goal_key"
+          ],
+          "schema": [
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "week_id",
+              "displayName": "week_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "user_id",
+              "displayName": "user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "language",
+              "displayName": "language",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "goal_minutes",
+              "displayName": "goal_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "goal_key",
+              "displayName": "goal_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        720,
+        -464
+      ],
+      "id": "c5abd96d-4444-45e8-9384-5e2305147365",
+      "name": "Append or update row in sheet1"
+    },
+    {
+      "parameters": {
+        "chatId": "={{$node[\"Extract Context\"].json.chat_id}}",
+        "text": "=Weekly goals saved for {{$json.week_id}} ✅\n{{$json.goals_text}}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1168,
+        -464
+      ],
+      "id": "ec6a52e2-f887-493d-8767-edb23ee123c6",
+      "name": "Confirm goals"
+    },
+    {
+      "parameters": {
+        "chatId": "={{$json.chat_id}}",
+        "text": "==<b>LinguaProgressBot — Help</b>\n\n<b>1) Log a study session (free text)</b>\nExamples:\n<code>English 30 min phrasal verbs</code>\n<code>Spanish 20m listening (travel)</code>\n<code>French speaking 15</code>\n\n<b>2) Set weekly goals (required before logging)</b>\nSingle goal:\n<code>Goal English 180</code>\n<code>Goal Spanish 120</code>\n\nMultiple goals:\n<code>Goals: English 180, Spanish 120</code>\n\n<b>3) Commands</b>\n<code>help</code>\n\n<b>Tip</b>\nMinutes can be written as: <code>30</code>, <code>30 min</code>, <code>20m</code>.\n",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        496,
+        16
+      ],
+      "id": "1e940e41-a450-49f4-afc6-a8f72d8e4d50",
+      "name": "Help"
+    },
+    {
+      "parameters": {
+        "chatId": "={{$node[\"Extract Context\"].json.chat_id}}",
+        "text": "=<b>Sorry, I didn't understand that.</b>\n\nType <code>help</code> to see examples.",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        496,
+        208
+      ],
+      "id": "6f5e113f-8c75-4b20-9ca3-10851878101f",
+      "name": "Clarification"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "a0e30526-5a73-4b5a-a115-f4be506c2ed6",
+              "leftValue": "={{$json.goal_exists}}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        944,
+        -176
+      ],
+      "id": "3943190c-83dd-4733-a4da-7bd3e7702ca6",
+      "name": "If goal exists for language?"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "study_logs"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{$node[\"Validate + Enrich + Normalize\"].json.timestamp}}",
+            "week_id": "={{$node[\"Validate + Enrich + Normalize\"].json.week_id}}",
+            "user_id": "={{$node[\"Validate + Enrich + Normalize\"].json.user_id.toString().trim()}}",
+            "language": "={{$node[\"Validate + Enrich + Normalize\"].json.language}}",
+            "minutes": "={{$node[\"Validate + Enrich + Normalize\"].json.minutes}}",
+            "topic": "={{$node[\"Validate + Enrich + Normalize\"].json.topic || \"\"}}",
+            "raw_text": "={{$node[\"Extract Context\"].json.raw_text}}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "week_id",
+              "displayName": "week_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "user_id",
+              "displayName": "user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "language",
+              "displayName": "language",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "minutes",
+              "displayName": "minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "topic",
+              "displayName": "topic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "raw_text",
+              "displayName": "raw_text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1168,
+        -272
+      ],
+      "id": "f1487e15-e7d3-4e2a-9fb4-fa1798423f6f",
+      "name": "Append study_logs"
+    },
+    {
+      "parameters": {
+        "chatId": "={{$node[\"Extract Context\"].json.chat_id}}",
+        "text": "={{$node[\"Validate + Enrich + Normalize\"].json.language}} — {{$node[\"Validate + Enrich + Normalize\"].json.minutes}} min {{ $node[\"Validate + Enrich + Normalize\"].json.topic ? (\"Topic: \" + $node[\"Validate + Enrich + Normalize\"].json.topic) : \"\" }} Week: {{$node[\"Validate + Enrich + Normalize\"].json.week_id}}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1392,
+        -272
+      ],
+      "id": "92be0c43-f2cf-4845-8104-bcc2b730323d",
+      "name": "Confirm log"
+    },
+    {
+      "parameters": {
+        "chatId": "={{$node[\"Extract Context\"].json.chat_id}}",
+        "text": "==<b>Please set a weekly goal first.</b>\n\nExample:\n<code>Goal English 180</code>\n<code>Goals: English 180, Spanish 120</code>",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1168,
+        -80
+      ],
+      "id": "b7a4672c-1ad5-45be-8716-c50b1f8f394a",
+      "name": "Ask set goal"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "users"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "user_id": "={{$node[\"Extract Context\"].json.user_id}}",
+            "username": "={{$node[\"Extract Context\"].json.username}}",
+            "first_name": "={{$node[\"Extract Context\"].json.first_name}}",
+            "last_seen": "={{$node[\"Validate + Enrich + Normalize\"].json.timestamp}}"
+          },
+          "matchingColumns": [
+            "user_id"
+          ],
+          "schema": [
+            {
+              "id": "user_id",
+              "displayName": "user_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "username",
+              "displayName": "username",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "first_name",
+              "displayName": "first_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_seen",
+              "displayName": "last_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        272,
+        144
+      ],
+      "id": "883eeec7-eada-4180-83b5-9fbb3dfceddb",
+      "name": "Upsert user"
+    },
+    {
+      "parameters": {
+        "jsCode": "// items = цели после записи в weekly_goals (несколько items)\nconst items = $input.all();\n\nif (!items.length) {\n  return [];\n}\n\n// берём общие поля из первого item\nconst userId = items[0].json.user_id.toString().trim();\nconst weekId = items[0].json.week_id;\n\n// собираем строку целей\nconst goalsText = items\n  .map(item => `${item.json.language}: ${item.json.goal_minutes} min`)\n  .join(\", \");\n\nreturn [{\n  user_id: userId,\n  week_id: weekId,\n  goals_text: goalsText\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        -464
+      ],
+      "id": "d61fdffb-c09c-4516-8b02-69739301eafa",
+      "name": "Build goals summary"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "weekly_goals"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "goal_key",
+              "lookupValue": "={{$json.user_id.toString().trim() + \"|\" + $json.week_id + \"|\" + $json.language}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        496,
+        -176
+      ],
+      "id": "d8550862-799d-41ab-b4c3-a9cd96de16f9",
+      "name": "Get row(s) in sheet",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Берём \"эталонные\" данные из Validate + Enrich + Normalize\nconst base = $node[\"Validate + Enrich + Normalize\"].json;\n\nconst expectedKey = `${base.user_id.toString().trim()}|${base.week_id}|${base.language}`;\n\n// При Always Output Data может прийти 1 пустой item {}\nconst row = $input.first()?.json ?? null;\n\nconst rowKey = (row?.goal_key ?? \"\").toString().trim();\n\n// Цель существует ТОЛЬКО если реально совпал ключ\nconst goalExists = rowKey.length > 0 && rowKey === expectedKey;\n\nreturn [{\n  goal_exists: goalExists,\n  goal_key: expectedKey,\n  goal_minutes: goalExists && row?.goal_minutes != null\n    ? Number(row.goal_minutes)\n    : null\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        -176
+      ],
+      "id": "aa927e3f-eb6f-4e76-bd52-38024575850c",
+      "name": "Check goal by goal_key"
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Extract Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize to JSON": {
+      "main": [
+        [
+          {
+            "node": "Validate + Enrich + Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Context": {
+      "main": [
+        [
+          {
+            "node": "Normalize to JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "intent": {
+      "main": [
+        [
+          {
+            "node": "Split out goals",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get row(s) in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Help",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Clarification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate + Enrich + Normalize": {
+      "main": [
+        [
+          {
+            "node": "Upsert user",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split out goals": {
+      "main": [
+        [
+          {
+            "node": "Append or update row in sheet1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append or update row in sheet1": {
+      "main": [
+        [
+          {
+            "node": "Build goals summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If goal exists for language?": {
+      "main": [
+        [
+          {
+            "node": "Append study_logs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ask set goal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append study_logs": {
+      "main": [
+        [
+          {
+            "node": "Confirm log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert user": {
+      "main": [
+        []
+      ]
+    },
+    "Build goals summary": {
+      "main": [
+        [
+          {
+            "node": "Confirm goals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet": {
+      "main": [
+        [
+          {
+            "node": "Check goal by goal_key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check goal by goal_key": {
+      "main": [
+        [
+          {
+            "node": "If goal exists for language?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "active": false
+}

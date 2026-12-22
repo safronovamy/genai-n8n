@@ -1,0 +1,455 @@
+{
+  "name": "Language Learning Process Tracker Weekly Report",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtHour": 20
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -432,
+        -816
+      ],
+      "id": "c4668147-5b36-4be2-b98b-9d7b124ac57f",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "chatId": "={{$json.chat_id}}",
+        "text": "={{$json.text}}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2160,
+        -912
+      ],
+      "id": "51d13315-b689-44fd-81e4-48d7eaff9ab8",
+      "name": "Send a text message"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "users"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -208,
+        -816
+      ],
+      "id": "1da0205e-085b-454c-ac7d-054c0e2d57a1",
+      "name": "Read users"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "study_logs"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "week_id",
+              "lookupValue": "={{$node[\"Determine report week\"].json.week_id}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        240,
+        -720
+      ],
+      "id": "297345a0-0c3f-4589-ad49-b9caccdf5493",
+      "name": "Read study_logs",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "weekly_goals"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "week_id",
+              "lookupValue": "={{$node[\"Determine report week\"].json.week_id}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        240,
+        -912
+      ],
+      "id": "f48fa860-2a42-494d-bd1b-ee798b9dd2e7",
+      "name": "Read weekly goals"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Aggregate + Compare (per user)\n// Mode: Run Once for All Items\n\n// Inputs from nodes\nconst week_id = $node[\"Determine report week\"].json.week_id;\n\n// users: from sheet \"users\"\nconst users = $items(\"Read users\", 0).map(i => i.json);\n\n// logs/goals: read by week_id only\nconst logs = $items(\"Read study_logs\", 0).map(i => i.json);\nconst goals = $items(\"Read weekly goals\", 0).map(i => i.json);\n\n\n// Build user map (user_id is Telegram chat.id in your design)\nconst userMap = new Map();\nfor (const u of users) {\n  const user_id = String(u.user_id ?? \"\").trim();\n  if (!user_id) continue;\n\n  userMap.set(user_id, {\n    user_id,\n    chat_id: Number(user_id),\n    username: u.username ?? null,\n    first_name: u.first_name ?? null,\n    last_name: u.last_name ?? null,\n    last_seen: u.last_seen ?? null,\n  });\n}\n\n// Aggregate logs per user/lang\nconst minutesByUserLang = new Map(); // user_id -> { lang: minutes }\nconst totalByUser = new Map();       // user_id -> total minutes\n\nfor (const r of logs) {\n  const uid = String(r.user_id ?? \"\").trim();\n  if (!uid) continue;\n\n  const lang = (r.language ?? \"\").toString().trim();\n  const mins = Number(r.minutes);\n\n  if (!lang || !Number.isFinite(mins)) continue;\n\n  const byLang = minutesByUserLang.get(uid) ?? {};\n  byLang[lang] = (byLang[lang] ?? 0) + mins;\n  minutesByUserLang.set(uid, byLang);\n\n  totalByUser.set(uid, (totalByUser.get(uid) ?? 0) + mins);\n}\n\n// Aggregate goals per user/lang\nconst goalsByUserLang = new Map(); // user_id -> { lang: goal_minutes }\n\nfor (const g of goals) {\n  const uid = String(g.user_id ?? \"\").trim();\n  if (!uid) continue;\n\n  const lang = (g.language ?? \"\").toString().trim();\n  const goal = Number(g.goal_minutes);\n\n  if (!lang || !Number.isFinite(goal)) continue;\n\n  const byLang = goalsByUserLang.get(uid) ?? {};\n  byLang[lang] = goal; // keep last (upsert semantics)\n  goalsByUserLang.set(uid, byLang);\n}\n\n// Build per-user output items\nconst out = [];\n\nfor (const [uid, u] of userMap.entries()) {\n  const minsByLang = minutesByUserLang.get(uid) ?? {};\n  const goalByLang = goalsByUserLang.get(uid) ?? {};\n\n  const languages = Array.from(new Set([\n    ...Object.keys(goalByLang),\n    ...Object.keys(minsByLang),\n  ])).sort();\n\n  const per_language = languages.map(lang => {\n    const actual = minsByLang[lang] ?? 0;\n    const goal = goalByLang[lang] ?? 0;\n    const delta = actual - goal;\n    const pct = goal > 0 ? Math.round((actual / goal) * 100) : null;\n    return { language: lang, goal, actual, delta, pct };\n  });\n\n  const total_minutes = totalByUser.get(uid) ?? 0;\n  const has_logs = total_minutes > 0;\n  const has_goals = Object.keys(goalByLang).length > 0;\n\n  out.push({\n    json: {\n      week_id,\n      user_id: uid,\n      chat_id: u.chat_id,\n      username: u.username,\n\n      has_logs,\n      has_goals,\n      total_minutes,\n      per_language,\n    }\n  });\n}\n\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        688,
+        -816
+      ],
+      "id": "4c676a12-be96-4453-93ca-a78e11606a10",
+      "name": "Aggregate + Compare"
+    },
+    {
+      "parameters": {
+        "chatId": "={{$json.chat_id}}",
+        "text": "=<b>Weekly report — {{$json.week_id}}</b>\n\nNo study logs for this week yet.\n\nTip: log a session like:\n<code>English 20 min reading</code>",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1136,
+        -720
+      ],
+      "id": "37ca680f-4c55-4e13-8c11-8aa9d7682004",
+      "name": "Message"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4.1-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-4.1-MINI"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a concise language-learning coach. Write supportive, practical feedback.\nRules:\n- 2–4 short sentences.\n- Mention at most 2 languages.\n- Include 1 concrete next-step suggestion for next week (minutes or activity).\n- No emojis.\n- If total_minutes is 0: encourage setting a tiny first step.\nReturn plain text only."
+            },
+            {
+              "content": "={{JSON.stringify($json)}}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {
+          "maxTokens": 220,
+          "temperature": 0.5
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.1,
+      "position": [
+        1360,
+        -912
+      ],
+      "id": "a4d0b554-1300-46e7-9e2c-181dccf7f08e",
+      "name": "Weekly feedback"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const week = $json.week_id;\n\nconst lines = [];\nlines.push(`<b>Weekly report — ${week}</b>`);\nlines.push(\"\");\nlines.push(`<b>Total:</b> ${$json.total_minutes ?? 0} min`);\nlines.push(\"\");\n\nfor (const row of ($json.per_language || [])) {\n  const pctStr = row.pct == null ? \"\" : ` (${row.pct}%)`;\n  const status = row.goal > 0 && row.actual >= row.goal ? \"✅\" : \"🟡\";\n  lines.push(`${status} <b>${row.language}</b>: ${row.actual}/${row.goal} min${pctStr}`);\n}\n\nif ($json.ai_feedback) {\n  lines.push(\"\");\n  lines.push(`<b>Coach feedback</b>`);\n  lines.push(String($json.ai_feedback).trim());\n}\n\nreturn {\n     chat_id: $json.chat_id,\n    text: lines.join(\"\\n\"),\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1936,
+        -912
+      ],
+      "id": "9937166f-c61b-4935-86db-365bb91920f6",
+      "name": "Compose report text"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        464,
+        -816
+      ],
+      "id": "fabde3a9-b322-4ab3-a038-10da5ee047f3",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Prepare feedback input\n// Mode: Run Once for Each Item\n\nconst week_id = ($json.week_id ?? \"\").toString();\nconst total = Number($json.total_minutes ?? 0);\n\nconst per = ($json.per_language || []).map(r => ({\n  language: (r.language ?? \"\").toString(),\n  goal: Number(r.goal ?? 0),\n  actual: Number(r.actual ?? 0),\n  pct: r.pct == null ? null : Number(r.pct),\n  delta: Number(r.delta ?? 0),\n}));\n\nreturn {\n  chat_id: $json.chat_id,      // must stay number\n  user_id: $json.user_id,\n  username: $json.username ?? null,\n\n  week_id,\n  total_minutes: total,\n  per_language: per,\n\n  has_logs: Boolean($json.has_logs),\n  has_goals: Boolean($json.has_goals),\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1136,
+        -912
+      ],
+      "id": "0ba3ceb6-8375-447e-a41c-e50d9413c1f5",
+      "name": "Prepare feedback input"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Attach feedback\n// Mode: Run Once for Each Item\n\nconst feedback =\n  ($json.output?.[0]?.content?.[0]?.text ?? \"\").toString().trim();\n\nconst base = $node[\"Prepare feedback input\"].json;\n\nreturn {\n  ...base,\n  ai_feedback: feedback,\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1712,
+        -912
+      ],
+      "id": "fd2b100b-25f5-4a2e-bb39-97e83516f902",
+      "name": "Attach feedback"
+    },
+    {
+      "parameters": {
+        "jsCode": "function isoWeekId(date = new Date()) {\n  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));\n  const dayNum = d.getUTCDay() || 7;\n  d.setUTCDate(d.getUTCDate() + 4 - dayNum);\n  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));\n  const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);\n  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, \"0\")}`;\n}\n\nreturn [{ week_id: isoWeekId(new Date()) }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16,
+        -816
+      ],
+      "id": "3acddef5-7c26-4a6f-9951-6325de738931",
+      "name": "Determine report week"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "22cbe8fc-f876-4a2b-b279-44b3bd25e6b4",
+              "leftValue": "={{$json.has_logs}}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        912,
+        -816
+      ],
+      "id": "7b4dee5e-49b3-48d8-b540-a2d4f00bf2a3",
+      "name": "If has logs?"
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Read users",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a text message": {
+      "main": [
+        []
+      ]
+    },
+    "Read users": {
+      "main": [
+        [
+          {
+            "node": "Determine report week",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read study_logs": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Read weekly goals": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate + Compare": {
+      "main": [
+        [
+          {
+            "node": "If has logs?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly feedback": {
+      "main": [
+        [
+          {
+            "node": "Attach feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose report text": {
+      "main": [
+        [
+          {
+            "node": "Send a text message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message": {
+      "main": [
+        []
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Aggregate + Compare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare feedback input": {
+      "main": [
+        [
+          {
+            "node": "Weekly feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach feedback": {
+      "main": [
+        [
+          {
+            "node": "Compose report text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Determine report week": {
+      "main": [
+        [
+          {
+            "node": "Read weekly goals",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read study_logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If has logs?": {
+      "main": [
+        [
+          {
+            "node": "Prepare feedback input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "active": false
+}
